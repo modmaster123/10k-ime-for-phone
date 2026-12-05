@@ -1,9 +1,9 @@
 import {
   en_layouts, zh_layouts, zh_groups, zh_vowels, zh_vowel_by_code, zh_vowel_fallback, zh_tones,
   zh_quote_cycles, ZH_NO_INITIAL, ZH_WILD, zh_wild, EN_NO_CAPITAL_AFTER, EN_TITLES, SYM, DEFAULT_PHRASES,
-} from "./maps.js";
-import { en_rank, zh_rank, zh_span, zh_commit } from "./ranker.js";
-import { clear_filter_cache, zh_has_prefix } from "./read_data.js";
+} from "./maps.js?v=2";
+import { en_rank, zh_rank, zh_span, zh_commit } from "./ranker.js?v=2";
+import { clear_filter_cache, zh_has_prefix } from "./read_data.js?v=2";
 
 const SLOTS = 5; // candidate buttons "00".."04"
 const ALL_SLOTS = 15; // expanded list: candidates on all 3 rows
@@ -1077,6 +1077,7 @@ function draw_buttons() {
   for (let i = 0; i < SLOTS; i++) {
     const el = $("0" + i);
     set_label(el, "");
+    el.disabled = false;
     el.classList.remove("on", "off"); // left over from the Fn bar
     el.dataset.kind = "cand";
     if (st.cands.length > SLOTS && i === SLOTS - 1) {
