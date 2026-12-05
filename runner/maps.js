@@ -145,6 +145,22 @@ export const zh_quote_cycles = {
   "『": ["』", "「", "」", "『"],
 };
 
+// Default common phrases (2 pages of 8 per language).
+export const DEFAULT_PHRASES = {
+  zh: [
+    "你好", "謝謝！", "不客氣", "不好意思",
+    "好的，沒問題", "請稍等一下", "收到，謝謝", "再見！",
+    "我快到了", "我已經到了", "現在方便嗎？", "我在忙，晚點回",
+    "請問在哪裡？", "麻煩你了", "路上小心", "晚一點聯絡",
+  ],
+  en: [
+    "Hello!", "Thank you!", "You're welcome.", "Excuse me.",
+    "Sounds good!", "Just a moment.", "Got it, thanks!", "See you soon!",
+    "On my way!", "I'm here.", "Are you free now?", "Busy, talk later.",
+    "Where are you?", "Can you help me?", "Take care!", "Let me know.",
+  ],
+};
+
 // ------------------------------------------------------------ English case rules
 
 // "Mr. Smith": a name follows, so capitalize. After these, don't (1st St., Jr., vs.).

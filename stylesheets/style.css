@@ -168,6 +168,11 @@ body {
     caret-color: transparent; /* the steady cursor is drawn in .buffer-view */
 }
 
+.header-area textarea.buffer-input::selection {
+    background: transparent;
+    color: transparent;
+}
+
 .header-area textarea::placeholder {
     color: var(--muted);
     -webkit-text-fill-color: var(--muted);
@@ -181,6 +186,12 @@ body {
     color: var(--accent);
     text-decoration: underline 2px;
     text-underline-offset: 0.18em;
+}
+
+.buffer-view .selected {
+    background: var(--group-bg);
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
+    border-radius: 3px;
 }
 
 .buffer-view .caret {

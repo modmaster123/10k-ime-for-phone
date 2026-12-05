@@ -1,6 +1,6 @@
 import {
   en_layouts, zh_layouts, zh_groups, zh_vowels, zh_vowel_by_code, zh_vowel_fallback, zh_tones,
-  zh_quote_cycles, ZH_NO_INITIAL, ZH_WILD, zh_wild, EN_NO_CAPITAL_AFTER, EN_TITLES, SYM,
+  zh_quote_cycles, ZH_NO_INITIAL, ZH_WILD, zh_wild, EN_NO_CAPITAL_AFTER, EN_TITLES, SYM, DEFAULT_PHRASES,
 } from "./maps.js";
 import { en_rank, zh_rank, zh_span, zh_commit } from "./ranker.js";
 import { clear_filter_cache, zh_has_prefix } from "./read_data.js";
@@ -10,7 +10,7 @@ const ALL_SLOTS = 15; // expanded list: candidates on all 3 rows
 
 const st = {
   lang: "en", // "en" | "zh"
-  mode: "main", // "main" | "fn" | "punc" | "number" | "ts" | "ts_consonant" | "ts_vowel"
+  mode: "main", // "main" | "fn" | "common" | "punc" | "number" | "ts" | "ts_consonant" | "ts_vowel"
   text: "", // committed text before the cursor
   after: "", // committed text after the cursor
   en_buf: "", // English: key digits of the word being typed
@@ -25,6 +25,9 @@ const st = {
   just_done: false, // a word was just finished: the arrows browse the next-word suggestions
   caps: 0, // 0 lower, 1 Title (next word only), 2 SCREAMING (stays)
   tap: null, // multi-tap character not yet confirmed {id, base, variants, i}
+  all_selected: false, // whether the entire buffer text is currently selected
+  phrase_page: 0, // current page index in "common" mode
+  phrase_del: false, // whether tap-to-delete mode is active in "common" mode
 };
 
 const $ = (id) => document.getElementById(id);
@@ -283,8 +286,19 @@ function with_caps(lay) {
   }));
 }
 
+function clear_selection_text() {
+  if (!st.all_selected) return false;
+  st.text = "";
+  st.after = "";
+  st.all_selected = false;
+  st.tap = null;
+  clear_filter_cache();
+  return true;
+}
+
 function layout() {
   if (st.mode === "main") return with_caps(main_layout());
+  if (st.mode === "common") return common_layout();
   return with_caps((st.lang === "en" ? en_layouts : zh_layouts)[st.mode]);
 }
 
@@ -344,8 +358,8 @@ function commit_pending() {
 }
 
 function on_candidate(col) {
-  if (st.mode === "fn") { // the bar holds the read-aloud settings
-    fn_bar()[col][2]?.();
+  if (st.mode === "fn" || st.mode === "common") { // the bar holds settings or common actions
+    (st.mode === "fn" ? fn_bar() : common_bar())[col][2]?.();
     return;
   }
   if (st.cands.length > SLOTS && col === SLOTS - 1) { // "…": open the full list over the keys
@@ -355,6 +369,7 @@ function on_candidate(col) {
   }
   const i = st.page * per_page() + col;
   if (i < st.cands.length) {
+    clear_selection_text();
     commit(st.cands[i]);
     refresh_cands();
   }
@@ -386,6 +401,7 @@ function on_expanded(slot) {
   else if (act === "prev") st.sel = --st.xpage * X_PER;
   else if (act === "next") st.sel = ++st.xpage * X_PER;
   else if (typeof act === "number") {
+    clear_selection_text();
     commit(st.cands[act]);
     refresh_cands();
   }
@@ -541,7 +557,7 @@ function next_tts_num() {
   tts_num = TTS_NUM_MODES[(TTS_NUM_MODES.indexOf(tts_num) + 1) % TTS_NUM_MODES.length];
   save("tts_num", tts_num);
 }
-// The Fn bar: [label, sub, action, highlighted] for slots 0-4.
+// The Fn bar: [label, sub, action, highlighted, kind] for slots 0-4.
 function fn_bar() {
   const min = tts_rate === TTS_RATES[0], max = tts_rate === TTS_RATES.at(-1);
   return [
@@ -549,7 +565,165 @@ function fn_bar() {
     [tts_rate + "×", tts_rate === 1 ? "speed" : "↺ 1×", () => step_tts_rate(0), tts_rate !== 1],
     ["+", "faster", max ? null : () => step_tts_rate(1)],
     [...TTS_NUM_LABEL[tts_num], next_tts_num],
-    ["", "", null],
+    ["常用", st.lang === "en" ? "phrases" : "全選·分享", open_common, false, "menu"],
+  ];
+}
+
+// ------------------------------------------------------------ common menu (select all, share, phrases)
+
+const PHRASE_KEY = "phrases_v1", PHRASE_PER = 8;
+const phrases = { en: [...DEFAULT_PHRASES.en], zh: [...DEFAULT_PHRASES.zh] };
+try {
+  const saved = JSON.parse(localStorage.getItem(PHRASE_KEY));
+  for (const lang of ["en", "zh"])
+    if (Array.isArray(saved?.[lang]) && saved[lang].every((s) => typeof s === "string"))
+      phrases[lang] = saved[lang];
+} catch {}
+function save_phrases() {
+  save(PHRASE_KEY, JSON.stringify(phrases));
+}
+
+let status_msg = "", status_timer = null;
+function flash_status(msg) {
+  status_msg = msg;
+  clearTimeout(status_timer);
+  status_timer = setTimeout(() => {
+    status_msg = "";
+    draw_text();
+  }, 1200);
+  draw_text();
+}
+
+function format_phrase_label(s) {
+  const clean = s.replace(/\s+/g, " ").trim();
+  if (/\s/.test(clean)) {
+    const d = clean.length > 20 ? clean.slice(0, 19).trimEnd() + "…" : clean;
+    if (d.length <= 7) return d;
+    let best = -1, best_score = Infinity;
+    for (let i = 1; i < d.length - 1; i++) {
+      if (d[i] !== " ") continue;
+      const score = Math.max(i, d.length - 1 - i);
+      if (score < best_score) { best_score = score; best = i; }
+    }
+    if (best !== -1) return d.slice(0, best) + "\n" + d.slice(best + 1);
+    const half = Math.ceil(d.length / 2);
+    return d.slice(0, half) + "\n" + d.slice(half);
+  }
+  const g = chars(clean), ascii = /^[\x20-\x7e]+$/.test(clean);
+  const max_n = ascii ? 16 : 10;
+  const d = g.length > max_n ? [...g.slice(0, max_n - 1), "…"] : g;
+  if (d.length <= (ascii ? 7 : 3)) return d.join("");
+  const mid = d.length / 2;
+  let brk = -1, best_dist = Infinity;
+  for (let i = 1; i <= d.length - 3; i++) {
+    if (!/[，、。！？；：,.!?;:]/.test(d[i])) continue;
+    const dist = Math.abs(i + 1 - mid);
+    if (dist < best_dist) { best_dist = dist; brk = i + 1; }
+  }
+  if (brk === -1) brk = Math.ceil(d.length / 2);
+  return d.slice(0, brk).join("") + "\n" + d.slice(brk).join("");
+}
+
+function insert_phrase(phrase) {
+  clear_selection_text();
+  if (st.lang === "en" && /^[A-Za-z0-9]/.test(phrase) && /[A-Za-z0-9.,!?;:]$/.test(st.text))
+    st.text += " ";
+  st.text += phrase;
+  if (st.lang === "en" && /[A-Za-z.!?,;:]$/.test(phrase) && !st.after.startsWith(" ") && !/https?:\/\/|\S+@\S+/.test(phrase))
+    st.text += " ";
+  clear_filter_cache();
+}
+
+function open_common() {
+  st.mode = "common";
+  st.phrase_page = 0;
+  st.phrase_del = false;
+  refresh_cands();
+}
+
+function exit_common() {
+  st.phrase_del = false;
+  st.phrase_page = 0;
+  st.mode = "main";
+  refresh_cands();
+}
+
+function select_all() {
+  const full = st.text + st.after;
+  if (!full) return;
+  st.text = full;
+  st.after = "";
+  st.all_selected = !st.all_selected;
+  if (is_textarea) box.focus({ preventScroll: true });
+}
+
+function copy_fallback(text) {
+  navigator.clipboard?.writeText(text);
+  flash_status(st.lang === "en" ? "Copied" : "已複製");
+  st.all_selected = false;
+  exit_common();
+  draw();
+}
+
+function share_text() {
+  const text = st.text + st.after;
+  if (!text) return;
+  if (navigator.share) {
+    navigator.share({ text }).then(
+      () => { st.all_selected = false; exit_common(); draw(); },
+      (err) => { if (err?.name !== "AbortError") copy_fallback(text); }
+    );
+  } else copy_fallback(text);
+}
+
+function add_phrase() {
+  const trimmed = (st.text + st.after).trim();
+  const list = phrases[st.lang];
+  if (!trimmed || list.includes(trimmed)) return;
+  list.unshift(trimmed);
+  save_phrases();
+  st.phrase_page = 0;
+  flash_status(st.lang === "en" ? "Saved" : "已儲存");
+}
+
+function can_reset_phrases() {
+  const list = phrases[st.lang];
+  return DEFAULT_PHRASES[st.lang].some((p) => !list.includes(p));
+}
+
+function reset_phrases() {
+  const list = phrases[st.lang], defs = DEFAULT_PHRASES[st.lang];
+  phrases[st.lang] = [...list.filter((p) => !defs.includes(p)), ...defs];
+  save_phrases();
+  flash_status(st.lang === "en" ? "Restored" : "已還原");
+}
+
+function common_bar() {
+  const full = st.text + st.after, trimmed = full.trim(), list = phrases[st.lang];
+  const can_add = !!trimmed && !list.includes(trimmed);
+  return [
+    ["全選", "select", full ? select_all : null, st.all_selected, "action"],
+    ["分享", "share", full ? share_text : null, false, "action"],
+    st.phrase_del
+      ? ["↺預設", "reset", can_reset_phrases() ? reset_phrases : null, false, "action"]
+      : ["＋新增", "save", can_add ? add_phrase : null, false, "action"],
+    st.phrase_del
+      ? ["完成", "done", () => (st.phrase_del = false), true, "edit"]
+      : ["－刪除", "delete", list.length ? () => (st.phrase_del = true) : null, false, "action"],
+    [SYM.exit, "", exit_common, false, "fn"],
+  ];
+}
+
+function common_layout() {
+  const list = phrases[st.lang];
+  const pages = Math.max(1, Math.ceil(list.length / PHRASE_PER));
+  const start = st.phrase_page * PHRASE_PER;
+  const act = st.phrase_del ? "phrase_del" : "phrase";
+  const slot = (k) =>
+    start + k < list.length ? K(format_phrase_label(list[start + k]), act, start + k) : K("", "empty");
+  return [
+    [slot(0), slot(1), slot(2), slot(3), K("▲", "phrase_page", -1, st.phrase_page === 0)],
+    [slot(4), slot(5), slot(6), slot(7), K("▼", "phrase_page", 1, st.phrase_page >= pages - 1)],
   ];
 }
 
@@ -576,10 +750,15 @@ function on_key(id, key) {
   switch (key.act) {
     // ---- English main
     case "key":
+      clear_selection_text();
       st.en_buf += key.val;
       break;
     // ---- shared main
     case "space":
+      if (clear_selection_text()) {
+        if (!tapping) insert_raw(" ");
+        break;
+      }
       if (st.mode === "main" && st.lang === "en" && st.en_buf) {
         if (st.cands.length) commit(st.cands[st.sel] ?? st.cands[0]); // keys that match no word stay for backspace
       } else if (st.mode === "main" && st.lang === "zh" && zh_composing()) {
@@ -589,6 +768,7 @@ function on_key(id, key) {
       } else if (!tapping) insert_raw(" "); // with a multi-tap character waiting, Space only confirms it
       break;
     case "bs":
+      if (clear_selection_text()) break;
       if (st.mode === "main" && st.lang === "en" && st.en_buf) st.en_buf = st.en_buf.slice(0, -1);
       else if (st.mode === "main" && st.lang === "zh" && zh_composing()) zh_back();
       else if (st.mode === "main") delete_back();
@@ -607,11 +787,13 @@ function on_key(id, key) {
       break;
     // ---- Chinese main
     case "zh_group":
+      clear_selection_text();
       c.group = key.val; // pressing another group switches without backspace
       delete c.initial;
       delete c.ini_label;
       break;
     case "zh_initial":
+      clear_selection_text();
       [c.initial, c.ini_label] = key.val;
       break;
     case "zh_vowel":
@@ -638,6 +820,7 @@ function on_key(id, key) {
       st.mode = key.val;
       break;
     case "newline":
+      clear_selection_text();
       insert_raw("\n");
       st.mode = "main";
       break;
@@ -648,11 +831,13 @@ function on_key(id, key) {
     case "clear":
       st.text = "";
       st.after = "";
+      st.all_selected = false;
       clear_filter_cache();
       st.mode = "main";
       break;
     case "copy":
       navigator.clipboard?.writeText(st.text + st.after);
+      st.all_selected = false;
       st.mode = "main";
       break;
     case "tts": // stays in the menu, like caps
@@ -662,24 +847,48 @@ function on_key(id, key) {
       st.caps = (st.caps + 1) % 3;
       title_at = null;
       break;
+    // ---- common menu
+    case "phrase":
+      insert_phrase(phrases[st.lang][key.val]);
+      exit_common();
+      break;
+    case "phrase_del": {
+      const list = phrases[st.lang];
+      list.splice(key.val, 1);
+      save_phrases();
+      const max_p = Math.max(0, Math.ceil(list.length / PHRASE_PER) - 1);
+      if (st.phrase_page > max_p) st.phrase_page = max_p;
+      if (!list.length) st.phrase_del = false;
+      break;
+    }
+    case "phrase_page":
+      st.phrase_page += key.val;
+      break;
+    case "empty":
+      break;
     // ---- multi-tap modes ("classic")
     case "tap":
+      clear_selection_text();
       multitap(id, key.val, insert_punct);
       break;
     case "raw":
+      clear_selection_text();
       multitap(id, key.val, insert_raw);
       break;
     case "letter":
+      clear_selection_text();
       multitap(id, key.val, insert_letter);
       break;
     case "pair":
+      clear_selection_text();
       multitap(id, st.tap?.id === id ? st.tap.variants : pair_variants(key.val, st.text), insert_punct);
       break;
     case "quote":
+      clear_selection_text();
       multitap(id, st.tap?.id === id ? st.tap.variants : quote_variants(st.text), insert_punct);
       break;
   }
-  if (key.act !== "none") refresh_cands();
+  if (key.act !== "none" && key.act !== "empty") refresh_cands();
 }
 
 // ------------------------------------------------------------ drawing
@@ -698,6 +907,7 @@ const KIND = {
   fn: "fn", exit: "fn", mode: "menu", punc: "menu",
   bs: "edit", newline: "edit", clear: "edit",
   lang: "action", caps: "action", copy: "action", tts: "action", none: "none",
+  phrase: "cand", phrase_del: "edit", phrase_page: "menu", empty: "empty",
 };
 
 // Label sizes. All keys share one size (and the candidates another), so "T"
@@ -817,7 +1027,10 @@ function fit_group(els, max, wrap = false) {
 function fit_all() {
   const row = (r) => [0, 1, 2, 3, 4].map((c) => $("" + r + c));
   if (st.expanded) fit_group([...row(0), ...row(1), ...row(2)], CAND_MAX);
-  else {
+  else if (st.mode === "common") {
+    fit_group(row(0), CAND_MAX);
+    fit_group([...row(1), ...row(2)], CAND_MAX);
+  } else {
     fit_group(row(0), CAND_MAX);
     fit_group([...row(1), ...row(2)], KEY_MAX, true);
   }
@@ -848,12 +1061,12 @@ function draw_buttons() {
       el.dataset.kind = KIND[key.act] ?? "input";
     }
 
-  if (st.mode === "fn") { // no suggestions in the menu: the bar holds the read-aloud settings
-    fn_bar().forEach(([label, sub, act, on], i) => {
+  if (st.mode === "fn" || st.mode === "common") { // no suggestions in the menu: the bar holds settings or common actions
+    (st.mode === "fn" ? fn_bar() : common_bar()).forEach(([label, sub, act, on, kind], i) => {
       const el = $("0" + i);
       set_label(el, label, sub);
-      el.disabled = false;
-      el.dataset.kind = !label ? "empty" : act ? "action" : "none";
+      el.disabled = !!label && !act;
+      el.dataset.kind = !label ? "empty" : act ? (kind ?? "action") : "none";
       el.classList.toggle("off", !!label && !act);
       el.classList.toggle("first", false);
       el.classList.toggle("on", !!on);
@@ -917,6 +1130,20 @@ function span(cls, text) {
 }
 
 function draw_text() {
+  const full = st.text + st.after;
+  if (st.all_selected && !full) st.all_selected = false;
+  if (st.all_selected) {
+    if (!is_textarea) {
+      box.innerText = full;
+      return;
+    }
+    box.value = full;
+    box.setSelectionRange(0, full.length);
+    view.replaceChildren(span("selected", full), "\u200b");
+    const caps = ["", "Aa", "AA"][st.caps];
+    if (mark) mark.textContent = status_msg || (st.lang === "en" ? "EN" : "中") + (st.lang === "en" && caps ? " · " + caps : "");
+    return;
+  }
   const pending = pending_text();
   const caret = st.text.length + pending.length;
   if (!is_textarea) {
@@ -937,7 +1164,7 @@ function draw_text() {
   else if (c.offsetTop + line > box.scrollTop + box.clientHeight) box.scrollTop = c.offsetTop + line - box.clientHeight;
   view.scrollTop = box.scrollTop;
   const caps = ["", "Aa", "AA"][st.caps];
-  mark.textContent = (st.lang === "en" ? "EN" : "中") + (st.lang === "en" && caps ? " · " + caps : "");
+  if (mark) mark.textContent = status_msg || (st.lang === "en" ? "EN" : "中") + (st.lang === "en" && caps ? " · " + caps : "");
 }
 
 // The user tapped somewhere in the text (or used arrow keys): move the cursor there.
@@ -945,9 +1172,18 @@ function cursor_moved() {
   if (!is_textarea) return;
   const p = box.selectionStart;
   if (st.en_buf || zh_composing()) return draw_text(); // keep the cursor while a word is being typed
-  if (p === st.text.length || box.selectionStart !== box.selectionEnd) return;
-  st.just_done = false;
   const full = st.text + st.after;
+  if (box.selectionStart !== box.selectionEnd) {
+    if (full.length > 0 && box.selectionStart === 0 && box.selectionEnd === full.length && !st.all_selected) {
+      st.all_selected = true;
+      draw();
+    }
+    return;
+  }
+  const was_all = st.all_selected;
+  st.all_selected = false;
+  if (!was_all && p === st.text.length) return;
+  st.just_done = false;
   st.text = full.slice(0, p);
   st.after = full.slice(p);
   st.tap = null;
@@ -1010,6 +1246,7 @@ function composing() {
   return !!st.en_buf || (st.lang === "zh" && zh_composing());
 }
 function picking() {
+  if (st.all_selected) return false;
   if (st.mode !== "main" || !st.cands.length) return false;
   // First word of the text or of a new line, at the end: no cursor to move anyway.
   const line_start = (st.text === "" || st.text.endsWith("\n")) && st.after === "";
@@ -1018,6 +1255,12 @@ function picking() {
 
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return; // leave Ctrl+C and the like alone
+  if (st.mode === "common" && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
+    e.preventDefault();
+    const pages = Math.max(1, Math.ceil(phrases[st.lang].length / PHRASE_PER));
+    st.phrase_page = Math.max(0, Math.min(pages - 1, st.phrase_page + (e.code === "ArrowUp" ? -1 : 1)));
+    return draw();
+  }
   // Space takes a suggestion only once the arrows have picked one, so a
   // plain Space after a word still types a space.
   const space_picks = st.expanded || composing() || st.sel_moved;
