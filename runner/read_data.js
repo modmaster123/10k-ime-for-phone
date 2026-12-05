@@ -2,7 +2,7 @@
 // en_keyed.json / zh_keyed.json are written by get_sequences.py / get_chinese_sequences.py.
 import EN_KEYED from "../data/curated/en_keyed.json" with { type: "json" };
 import ZH_KEYED from "../data/curated/zh_keyed.json" with { type: "json" };
-import { en_maps, ZH_WILD } from "./maps.js?v=2";
+import { en_maps, ZH_WILD } from "./maps.js?v=3";
 
 // Binary search: index of the first key >= p in a sorted array.
 function lower_bound(keys, p) {

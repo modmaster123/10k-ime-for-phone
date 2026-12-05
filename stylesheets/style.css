@@ -341,3 +341,74 @@ body {
         grid-template-rows: 3fr 5fr 5fr;
     }
 }
+
+/* Add-phrase dialog (top-aligned so the phone's system keyboard stays below it) */
+.phrase-modal[hidden] {
+    display: none;
+}
+
+.phrase-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 12px;
+    padding-top: max(12px, env(safe-area-inset-top));
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.phrase-dialog {
+    width: min(100%, 480px);
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.phrase-dialog textarea {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg);
+    color: var(--text);
+    font: 400 1.25rem / 1.4 var(--font);
+    resize: none;
+    outline: none;
+}
+
+.phrase-dialog textarea:focus {
+    border-color: var(--accent);
+}
+
+.phrase-actions {
+    display: grid;
+    grid-template-columns: 1fr 1.4fr 1fr;
+    gap: var(--gap);
+}
+
+.phrase-actions .modal-btn {
+    min-height: 46px;
+    padding: 8px 10px;
+    border: none;
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    font: 600 1rem / 1.2 var(--font);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.phrase-actions .modal-btn:active {
+    filter: var(--press);
+    transform: translateY(1px);
+}
+
+.phrase-actions .modal-btn[data-kind="action"] { background: var(--action-bg); color: var(--action-fg); }
+.phrase-actions .modal-btn[data-kind="menu"]   { background: var(--menu-bg);   color: var(--menu-fg); }
+.phrase-actions .modal-btn[data-kind="fn"]     { background: var(--fn-bg);     color: var(--fn-fg); }

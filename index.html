@@ -3,7 +3,7 @@
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <link rel="stylesheet" href="stylesheets/style.css?v=2" />
+        <link rel="stylesheet" href="stylesheets/style.css?v=3" />
         <title>10k-ime</title>
     </head>
     <body>
@@ -36,10 +36,22 @@
                 <button class="btn" id="23"></button>
                 <button class="btn" id="24"></button>
             </div>
+
+            <!-- Add Custom Phrase Modal -->
+            <div class="phrase-modal" id="phrase-modal" hidden>
+                <div class="phrase-dialog" role="dialog" aria-modal="true">
+                    <textarea id="phrase-input" rows="3" placeholder="輸入或貼上常用句…"></textarea>
+                    <div class="phrase-actions">
+                        <button type="button" class="modal-btn" data-kind="action" id="phrase-cancel">取消</button>
+                        <button type="button" class="modal-btn" data-kind="menu" id="phrase-more">儲存並繼續＋</button>
+                        <button type="button" class="modal-btn" data-kind="fn" id="phrase-save">儲存</button>
+                    </div>
+                </div>
+            </div>
         </div>
-        <script type="module" src="runner/maps.js?v=2"></script>
-        <script type="module" src="runner/read_data.js?v=2"></script>
-        <script type="module" src="runner/ranker.js?v=2"></script>
-        <script type="module" src="runner/main.js?v=2"></script>
+        <script type="module" src="runner/maps.js?v=3"></script>
+        <script type="module" src="runner/read_data.js?v=3"></script>
+        <script type="module" src="runner/ranker.js?v=3"></script>
+        <script type="module" src="runner/main.js?v=3"></script>
     </body>
 </html>
