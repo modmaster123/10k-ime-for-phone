@@ -83,7 +83,7 @@ export const SYM = {
 };
 const EXIT = K(SYM.exit, "exit"), SPACE = K(SYM.space, "space"), BS = K(SYM.bs, "bs");
 const NEWLINE = K(SYM.newline, "newline"), LANG = K(SYM.lang, "lang"), CLEAR = K(SYM.clear, "clear");
-const NUMBER_MODE = K(SYM.number, "mode", "number"), COPY = K(SYM.copy, "copy"), TTS = K(SYM.tts, "tts");
+const NUMBER_MODE = K(SYM.number, "mode", "number"), TOOLS_MODE = K(SYM.copy, "mode", "tools"), TTS = K(SYM.tts, "tts");
 
 const NUMBER = [
   [EXIT, SPACE, K("+ -", "raw", ["+", "-"]), K(". :", "raw", [".", ":"]), BS],
@@ -98,7 +98,7 @@ export const en_layouts = {
   ],
   fn: [
     [EXIT, NEWLINE, K(SYM.punc, "mode", "punc"), LANG, CLEAR],
-    [NUMBER_MODE, K("abc…", "mode", "ts"), K(SYM.caps, "caps"), COPY, TTS],
+    [NUMBER_MODE, K("abc…", "mode", "ts"), K(SYM.caps, "caps"), TOOLS_MODE, TTS],
   ],
   punc: [
     [EXIT, K(",", "tap", [","]), K(". …", "tap", [".", "…"]), K(": ;", "tap", [":", ";"]), BS],
@@ -116,7 +116,7 @@ export const en_layouts = {
 export const zh_layouts = {
   fn: [
     [EXIT, NEWLINE, K(SYM.punc, "mode", "punc"), LANG, CLEAR],
-    [NUMBER_MODE, K("ㄅㄆㄇ…", "mode", "ts_consonant"), K("ㄚㄛㄜ…", "mode", "ts_vowel"), COPY, TTS],
+    [NUMBER_MODE, K("ㄅㄆㄇ…", "mode", "ts_consonant"), K("ㄚㄛㄜ…", "mode", "ts_vowel"), TOOLS_MODE, TTS],
   ],
   punc: [
     [EXIT, K("，、", "tap", ["，", "、"]), K("。…", "tap", ["。", "…"]), K("：；", "tap", ["：", "；"]), BS],

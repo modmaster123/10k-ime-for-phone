@@ -388,12 +388,16 @@ body {
 }
 
 .phrase-actions {
-    display: grid;
-    grid-template-columns: 1fr 1.4fr 1fr;
+    display: flex;
     gap: var(--gap);
 }
 
+.phrase-actions .modal-btn[hidden] {
+    display: none;
+}
+
 .phrase-actions .modal-btn {
+    flex: 1;
     min-height: 46px;
     padding: 8px 10px;
     border: none;

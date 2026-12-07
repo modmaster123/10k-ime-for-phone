@@ -1,16 +1,16 @@
 import {
   en_layouts, zh_layouts, zh_groups, zh_vowels, zh_vowel_by_code, zh_vowel_fallback, zh_tones,
   zh_quote_cycles, ZH_NO_INITIAL, ZH_WILD, zh_wild, EN_NO_CAPITAL_AFTER, EN_TITLES, SYM, DEFAULT_PHRASES,
-} from "./maps.js?v=3";
-import { en_rank, zh_rank, zh_span, zh_commit } from "./ranker.js?v=3";
-import { clear_filter_cache, zh_has_prefix } from "./read_data.js?v=3";
+} from "./maps.js?v=4";
+import { en_rank, zh_rank, zh_span, zh_commit } from "./ranker.js?v=4";
+import { clear_filter_cache, zh_has_prefix } from "./read_data.js?v=4";
 
 const SLOTS = 5; // candidate buttons "00".."04"
 const ALL_SLOTS = 15; // expanded list: candidates on all 3 rows
 
 const st = {
   lang: "en", // "en" | "zh"
-  mode: "main", // "main" | "fn" | "common" | "punc" | "number" | "ts" | "ts_consonant" | "ts_vowel"
+  mode: "main", // "main" | "fn" | "common" | "tools" | "punc" | "number" | "ts" | "ts_consonant" | "ts_vowel"
   text: "", // committed text before the cursor
   after: "", // committed text after the cursor
   en_buf: "", // English: key digits of the word being typed
@@ -27,7 +27,8 @@ const st = {
   tap: null, // multi-tap character not yet confirmed {id, base, variants, i}
   all_selected: false, // whether the entire buffer text is currently selected
   phrase_page: 0, // current page index in "common" mode
-  phrase_del: false, // whether tap-to-delete mode is active in "common" mode
+  phrase_op: "none", // "none" | "del" | "edit"
+  phrase_query: "", // search keyword in "common" mode
 };
 try {
   const saved_lang = localStorage.getItem("ime_lang");
@@ -303,7 +304,15 @@ function clear_selection_text() {
 function layout() {
   if (st.mode === "main") return with_caps(main_layout());
   if (st.mode === "common") return common_layout();
+  if (st.mode === "tools") return tools_layout();
   return with_caps((st.lang === "en" ? en_layouts : zh_layouts)[st.mode]);
+}
+
+function active_bar() {
+  if (st.mode === "fn") return fn_bar();
+  if (st.mode === "common") return common_bar();
+  if (st.mode === "tools") return tools_bar();
+  return null;
 }
 
 // ------------------------------------------------------------ candidates
@@ -362,8 +371,9 @@ function commit_pending() {
 }
 
 function on_candidate(col) {
-  if (st.mode === "fn" || st.mode === "common") { // the bar holds settings or common actions
-    (st.mode === "fn" ? fn_bar() : common_bar())[col][2]?.();
+  const bar = active_bar();
+  if (bar) { // the bar holds settings, common actions, or tools
+    bar[col][2]?.();
     return;
   }
   if (st.cands.length > SLOTS && col === SLOTS - 1) { // "…": open the full list over the keys
@@ -569,11 +579,56 @@ function fn_bar() {
     [tts_rate + "×", tts_rate === 1 ? "speed" : "↺ 1×", () => step_tts_rate(0), tts_rate !== 1],
     ["+", "faster", max ? null : () => step_tts_rate(1)],
     [...TTS_NUM_LABEL[tts_num], next_tts_num],
-    ["常用", st.lang === "en" ? "phrases" : "全選·分享", open_common, false, "menu"],
+    ["常用", st.lang === "en" ? "phrases" : "常用句", open_common, false, "menu"],
   ];
 }
 
-// ------------------------------------------------------------ common menu (select all, share, phrases)
+// ------------------------------------------------------------ undo / redo history
+
+const undo_stack = [], redo_stack = [], MAX_HIST = 100;
+let cur_hist = { text: "", after: "", tap_base: null };
+
+function record_history() {
+  const full = st.text + st.after, prev_full = cur_hist.text + cur_hist.after;
+  if (full === prev_full) {
+    cur_hist = { text: st.text, after: st.after, tap_base: st.tap ? st.tap.base : null };
+    return;
+  }
+  if (st.tap && cur_hist.tap_base !== null && st.tap.base === cur_hist.tap_base) {
+    cur_hist = { text: st.text, after: st.after, tap_base: st.tap.base };
+    return;
+  }
+  undo_stack.push({ text: cur_hist.text, after: cur_hist.after });
+  if (undo_stack.length > MAX_HIST) undo_stack.shift();
+  redo_stack.length = 0;
+  cur_hist = { text: st.text, after: st.after, tap_base: st.tap ? st.tap.base : null };
+}
+
+function undo_edit() {
+  if (!undo_stack.length) return;
+  redo_stack.push({ text: st.text, after: st.after });
+  const prev = undo_stack.pop();
+  st.text = prev.text;
+  st.after = prev.after;
+  st.en_buf = ""; st.zh_done = []; st.zh_cur = {}; st.tap = null; st.all_selected = false;
+  cur_hist = { text: st.text, after: st.after, tap_base: null };
+  clear_filter_cache();
+  refresh_cands();
+}
+
+function redo_edit() {
+  if (!redo_stack.length) return;
+  undo_stack.push({ text: st.text, after: st.after });
+  const next = redo_stack.pop();
+  st.text = next.text;
+  st.after = next.after;
+  st.en_buf = ""; st.zh_done = []; st.zh_cur = {}; st.tap = null; st.all_selected = false;
+  cur_hist = { text: st.text, after: st.after, tap_base: null };
+  clear_filter_cache();
+  refresh_cands();
+}
+
+// ------------------------------------------------------------ common menu & tools menu
 
 const PHRASE_KEY = "phrases_v1", PHRASE_PER = 8;
 const phrases = { en: [...DEFAULT_PHRASES.en], zh: [...DEFAULT_PHRASES.zh] };
@@ -639,15 +694,30 @@ function insert_phrase(phrase) {
   clear_filter_cache();
 }
 
+function filtered_phrases() {
+  const list = phrases[st.lang], q = st.phrase_query.trim().toLowerCase();
+  const pairs = list.map((p, idx) => [p, idx]);
+  return q ? pairs.filter(([p]) => p.toLowerCase().includes(q)) : pairs;
+}
+
+function clamp_phrase_page() {
+  const len = filtered_phrases().length;
+  const max_p = Math.max(0, Math.ceil(len / PHRASE_PER) - 1);
+  if (st.phrase_page > max_p) st.phrase_page = max_p;
+  if (!len) st.phrase_op = "none";
+}
+
 function open_common() {
   st.mode = "common";
   st.phrase_page = 0;
-  st.phrase_del = false;
+  st.phrase_op = "none";
+  st.phrase_query = "";
   refresh_cands();
 }
 
 function exit_common() {
-  st.phrase_del = false;
+  st.phrase_op = "none";
+  st.phrase_query = "";
   st.phrase_page = 0;
   st.mode = "main";
   refresh_cands();
@@ -660,6 +730,91 @@ function select_all() {
   st.after = "";
   st.all_selected = !st.all_selected;
   if (is_textarea) box.focus({ preventScroll: true });
+}
+
+function copy_stay() {
+  const text = st.text + st.after;
+  if (!text) return;
+  navigator.clipboard?.writeText(text);
+  flash_status(st.lang === "en" ? "Copied" : "已複製");
+  st.all_selected = false;
+}
+
+function cut_text() {
+  const text = st.text + st.after;
+  if (!text) return;
+  navigator.clipboard?.writeText(text);
+  st.text = "";
+  st.after = "";
+  st.all_selected = false;
+  clear_filter_cache();
+  flash_status(st.lang === "en" ? "Cut" : "已剪下");
+}
+
+function paste_text() {
+  if (navigator.clipboard?.readText) {
+    navigator.clipboard.readText().then(
+      (clip) => {
+        if (clip) {
+          clear_selection_text();
+          insert_raw(clip);
+          flash_status(st.lang === "en" ? "Pasted" : "已貼上");
+          draw();
+        } else flash_status(st.lang === "en" ? "Empty" : "剪貼簿空白");
+      },
+      () => open_modal("paste")
+    );
+  } else open_modal("paste");
+}
+
+function move_cursor(dir) {
+  const full = st.text + st.after;
+  if (!full) return;
+  if (dir === "home") { st.text = ""; st.after = full; }
+  else if (dir === "end") { st.text = full; st.after = ""; }
+  else if (dir === "left") {
+    if (st.all_selected) { st.text = ""; st.after = full; }
+    else {
+      const cs = chars(st.text);
+      if (cs.length) { st.after = cs.pop() + st.after; st.text = cs.join(""); }
+    }
+  } else if (dir === "right") {
+    if (st.all_selected) { st.text = full; st.after = ""; }
+    else {
+      const cs = chars(st.after);
+      if (cs.length) { st.text += cs.shift(); st.after = cs.join(""); }
+    }
+  }
+  st.all_selected = false;
+  clear_filter_cache();
+  if (is_textarea) box.focus({ preventScroll: true });
+}
+
+function google_search() {
+  const q = (st.text + st.after).trim();
+  if (q) globalThis.open?.("https://www.google.com/search?q=" + encodeURIComponent(q), "_blank", "noopener,noreferrer");
+}
+
+function google_translate() {
+  const q = (st.text + st.after).trim();
+  if (!q) return;
+  const tl = ZH_RUN.test(q) ? "en" : "zh-TW";
+  globalThis.open?.(`https://translate.google.com/?sl=auto&tl=${tl}&text=${encodeURIComponent(q)}&op=translate`, "_blank", "noopener,noreferrer");
+}
+
+function download_txt() {
+  const text = st.text + st.after;
+  if (!text) return;
+  const d = new Date(), pad = (n) => String(n).padStart(2, "0");
+  const name = `10k-ime-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.txt`;
+  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click?.();
+  setTimeout(() => URL.revokeObjectURL?.(url), 1000);
+  flash_status(st.lang === "en" ? "Saved .txt" : "已下載");
 }
 
 function copy_fallback(text) {
@@ -680,6 +835,39 @@ function share_text() {
   } else copy_fallback(text);
 }
 
+function tools_bar() {
+  const full = st.text + st.after, has_q = !!full.trim();
+  return [
+    ["復原", "undo", undo_stack.length ? undo_edit : null, false, "action"],
+    ["重做", "redo", redo_stack.length ? redo_edit : null, false, "action"],
+    ["搜尋", "Google", has_q ? google_search : null, false, "action"],
+    ["翻譯", "translate", has_q ? google_translate : null, false, "action"],
+    ["下載", ".txt", full ? download_txt : null, false, "action"],
+  ];
+}
+
+function tools_layout() {
+  const full = st.text + st.after, empty = !full;
+  const no_left = empty || (!st.all_selected && !st.text.length);
+  const no_right = empty || (!st.all_selected && !st.after.length);
+  return [
+    [
+      K(SYM.exit, "exit"),
+      { ...K("全選", "select_all", null, empty), sub: "select", on: st.all_selected },
+      { ...K("複製", "copy_stay", null, empty), sub: "copy" },
+      { ...K("剪下", "cut", null, empty), sub: "cut" },
+      { ...K("貼上", "paste", null), sub: "paste" },
+    ],
+    [
+      { ...K("最前", "cursor", "home", no_left), sub: "start" },
+      { ...K("◀", "cursor", "left", no_left), sub: "左移" },
+      { ...K("▶", "cursor", "right", no_right), sub: "右移" },
+      { ...K("最後", "cursor", "end", no_right), sub: "end" },
+      { ...K("分享", "share", null, empty), sub: "share" },
+    ],
+  ];
+}
+
 function store_phrase(raw) {
   const trimmed = raw.trim();
   if (!trimmed) return false;
@@ -688,20 +876,62 @@ function store_phrase(raw) {
   if (existing !== -1) list.splice(existing, 1);
   list.unshift(trimmed);
   save_phrases();
+  st.phrase_query = "";
+  st.phrase_op = "none";
   st.phrase_page = 0;
   flash_status(st.lang === "en" ? "Saved" : "已儲存");
   return true;
 }
 
+function update_phrase(idx, raw) {
+  const trimmed = raw.trim(), list = phrases[st.lang];
+  if (!trimmed || idx < 0 || idx >= list.length) return false;
+  list[idx] = trimmed;
+  const dup = list.findIndex((p, i) => i !== idx && p === trimmed);
+  if (dup !== -1) list.splice(dup, 1);
+  save_phrases();
+  st.phrase_op = "none";
+  clamp_phrase_page();
+  flash_status(st.lang === "en" ? "Updated" : "已修改");
+  return true;
+}
+
 const phrase_modal = $("phrase-modal");
 const phrase_input = $("phrase-input");
+const phrase_cancel = $("phrase-cancel");
+const phrase_more = $("phrase-more");
+const phrase_save = $("phrase-save");
+let modal_mode = "add", edit_idx = -1;
 
-function open_phrase_modal() {
-  if (!phrase_modal || !phrase_input) return;
-  phrase_input.placeholder = st.lang === "en" ? "Type or paste a phrase…" : "輸入或貼上常用句…";
-  phrase_input.value = "";
+function open_modal(mode, idx = -1) {
+  if (!phrase_modal || !phrase_input) return false;
+  modal_mode = mode;
+  edit_idx = idx;
+  if (mode === "add") {
+    phrase_input.placeholder = st.lang === "en" ? "Type or paste a phrase…" : "輸入或貼上常用句…";
+    phrase_input.value = "";
+    if (phrase_more) { phrase_more.hidden = false; phrase_more.textContent = st.lang === "en" ? "Save & Next +" : "儲存並繼續＋"; }
+    if (phrase_save) phrase_save.textContent = st.lang === "en" ? "Save" : "儲存";
+  } else if (mode === "edit") {
+    phrase_input.placeholder = st.lang === "en" ? "Edit phrase…" : "修改常用句…";
+    phrase_input.value = phrases[st.lang][idx] ?? "";
+    if (phrase_more) phrase_more.hidden = true;
+    if (phrase_save) phrase_save.textContent = st.lang === "en" ? "Update" : "儲存修改";
+  } else if (mode === "search") {
+    phrase_input.placeholder = st.lang === "en" ? "Search phrases…" : "輸入關鍵字查詢常用句…";
+    phrase_input.value = st.phrase_query;
+    if (phrase_more) { phrase_more.hidden = false; phrase_more.textContent = st.lang === "en" ? "Show All" : "顯示全部"; }
+    if (phrase_save) phrase_save.textContent = st.lang === "en" ? "Search" : "查詢";
+  } else if (mode === "paste") {
+    phrase_input.placeholder = st.lang === "en" ? "Long-press here to paste…" : "請在此長按貼上文字…";
+    phrase_input.value = "";
+    if (phrase_more) phrase_more.hidden = true;
+    if (phrase_save) phrase_save.textContent = st.lang === "en" ? "Paste" : "貼上";
+  }
+  if (phrase_cancel) phrase_cancel.textContent = st.lang === "en" ? "Cancel" : "取消";
   phrase_modal.hidden = false;
   phrase_input.focus();
+  return true;
 }
 
 function close_phrase_modal() {
@@ -711,18 +941,41 @@ function close_phrase_modal() {
   draw();
 }
 
-$("phrase-cancel")?.addEventListener("click", close_phrase_modal);
-$("phrase-more")?.addEventListener("click", () => {
+phrase_cancel?.addEventListener("click", close_phrase_modal);
+phrase_more?.addEventListener("click", () => {
   if (!phrase_input) return;
-  if (store_phrase(phrase_input.value)) {
-    phrase_input.value = "";
-    draw();
+  if (modal_mode === "add") {
+    if (store_phrase(phrase_input.value)) {
+      phrase_input.value = "";
+      draw();
+    }
+    phrase_input.focus();
+  } else if (modal_mode === "search") {
+    st.phrase_query = "";
+    st.phrase_page = 0;
+    close_phrase_modal();
   }
-  phrase_input.focus();
 });
-$("phrase-save")?.addEventListener("click", () => {
-  if (phrase_input) store_phrase(phrase_input.value);
+phrase_save?.addEventListener("click", () => {
+  if (!phrase_input) return close_phrase_modal();
+  if (modal_mode === "add") store_phrase(phrase_input.value);
+  else if (modal_mode === "edit") update_phrase(edit_idx, phrase_input.value);
+  else if (modal_mode === "search") {
+    st.phrase_query = phrase_input.value.trim();
+    st.phrase_page = 0;
+    if (st.phrase_query && !filtered_phrases().length) flash_status(st.lang === "en" ? "No match" : "無符合");
+  } else if (modal_mode === "paste" && phrase_input.value) {
+    clear_selection_text();
+    insert_raw(phrase_input.value);
+    flash_status(st.lang === "en" ? "Pasted" : "已貼上");
+  }
   close_phrase_modal();
+});
+phrase_input?.addEventListener("keydown", (e) => {
+  if (modal_mode === "search" && e.key === "Enter") {
+    e.preventDefault();
+    phrase_save?.click();
+  }
 });
 phrase_modal?.addEventListener("click", (e) => {
   if (e.target === phrase_modal) close_phrase_modal();
@@ -731,7 +984,7 @@ phrase_modal?.addEventListener("click", (e) => {
 function add_phrase() {
   const trimmed = (st.text + st.after).trim();
   if (trimmed && !phrases[st.lang].includes(trimmed)) store_phrase(trimmed);
-  else open_phrase_modal();
+  else open_modal("add");
 }
 
 function can_reset_phrases() {
@@ -748,27 +1001,36 @@ function reset_phrases() {
 
 function common_bar() {
   const full = st.text + st.after, trimmed = full.trim(), list = phrases[st.lang];
+  const shown_list = filtered_phrases();
   const unsaved_buf = !!trimmed && !list.includes(trimmed);
+  const del_on = st.phrase_op === "del", edit_on = st.phrase_op === "edit";
+  const q_sub = st.phrase_query
+    ? (chars(st.phrase_query).length > 5 ? chars(st.phrase_query).slice(0, 4).join("") + "…" : st.phrase_query)
+    : "search";
   return [
-    ["全選", "select", full ? select_all : null, st.all_selected, "action"],
-    ["分享", "share", full ? share_text : null, false, "action"],
-    st.phrase_del
+    del_on
       ? ["↺預設", "reset", can_reset_phrases() ? reset_phrases : null, false, "action"]
-      : ["＋新增", unsaved_buf ? "save" : "new", add_phrase, false, "action"],
-    st.phrase_del
-      ? ["完成", "done", () => (st.phrase_del = false), true, "edit"]
-      : ["－刪除", "delete", list.length ? () => (st.phrase_del = true) : null, false, "action"],
+      : ["新增", unsaved_buf ? "save" : "new", () => { st.phrase_op = "none"; add_phrase(); }, false, "action"],
+    del_on
+      ? ["完成", "done", () => (st.phrase_op = "none"), true, "edit"]
+      : ["刪除", "delete", shown_list.length ? () => (st.phrase_op = "del") : null, false, "action"],
+    edit_on
+      ? ["完成", "done", () => (st.phrase_op = "none"), true, "tone"]
+      : ["修改", "edit", shown_list.length ? () => (st.phrase_op = "edit") : null, false, "action"],
+    ["查詢", q_sub, () => { st.phrase_op = "none"; open_modal("search"); }, !!st.phrase_query, "action"],
     [SYM.exit, "", exit_common, false, "fn"],
   ];
 }
 
 function common_layout() {
-  const list = phrases[st.lang];
+  const list = filtered_phrases();
   const pages = Math.max(1, Math.ceil(list.length / PHRASE_PER));
   const start = st.phrase_page * PHRASE_PER;
-  const act = st.phrase_del ? "phrase_del" : "phrase";
-  const slot = (k) =>
-    start + k < list.length ? K(format_phrase_label(list[start + k]), act, start + k) : K("", "empty");
+  const act = st.phrase_op === "del" ? "phrase_del" : st.phrase_op === "edit" ? "phrase_edit" : "phrase";
+  const slot = (k) => {
+    const item = list[start + k];
+    return item ? K(format_phrase_label(item[0]), act, item[1]) : K("", "empty");
+  };
   return [
     [slot(0), slot(1), slot(2), slot(3), K("▲", "phrase_page", -1, st.phrase_page === 0)],
     [slot(4), slot(5), slot(6), slot(7), { ...K("▼", "phrase_page", 1, st.phrase_page >= pages - 1), sub: `${st.phrase_page + 1}/${pages}` }],
@@ -900,17 +1162,35 @@ function on_key(id, key) {
     case "phrase":
       insert_phrase(phrases[st.lang][key.val]);
       break;
-    case "phrase_del": {
-      const list = phrases[st.lang];
-      list.splice(key.val, 1);
+    case "phrase_del":
+      phrases[st.lang].splice(key.val, 1);
       save_phrases();
-      const max_p = Math.max(0, Math.ceil(list.length / PHRASE_PER) - 1);
-      if (st.phrase_page > max_p) st.phrase_page = max_p;
-      if (!list.length) st.phrase_del = false;
+      clamp_phrase_page();
       break;
-    }
+    case "phrase_edit":
+      open_modal("edit", key.val);
+      break;
     case "phrase_page":
       st.phrase_page += key.val;
+      break;
+    // ---- tools menu
+    case "select_all":
+      select_all();
+      break;
+    case "copy_stay":
+      copy_stay();
+      break;
+    case "cut":
+      cut_text();
+      break;
+    case "paste":
+      paste_text();
+      break;
+    case "cursor":
+      move_cursor(key.val);
+      break;
+    case "share":
+      share_text();
       break;
     case "empty":
       break;
@@ -955,7 +1235,8 @@ const KIND = {
   fn: "fn", exit: "fn", mode: "menu", punc: "menu",
   bs: "edit", newline: "edit", clear: "edit",
   lang: "action", caps: "action", copy: "action", tts: "action", none: "none",
-  phrase: "cand", phrase_del: "edit", phrase_page: "menu", empty: "empty",
+  phrase: "cand", phrase_del: "edit", phrase_edit: "tone", phrase_page: "menu", empty: "empty",
+  select_all: "action", copy_stay: "action", cut: "edit", paste: "action", cursor: "action", share: "action",
 };
 
 // Label sizes. All keys share one size (and the candidates another), so "T"
@@ -1078,6 +1359,9 @@ function fit_all() {
   else if (st.mode === "common") {
     fit_group(row(0), CAND_MAX);
     fit_group([...row(1), ...row(2)], CAND_MAX);
+  } else if (st.mode === "tools") {
+    fit_group(row(0), CAND_MAX);
+    fit_group([...row(1), ...row(2)], KEY_MAX);
   } else {
     fit_group(row(0), CAND_MAX);
     fit_group([...row(1), ...row(2)], KEY_MAX, true);
@@ -1109,8 +1393,9 @@ function draw_buttons() {
       el.dataset.kind = KIND[key.act] ?? "input";
     }
 
-  if (st.mode === "fn" || st.mode === "common") { // no suggestions in the menu: the bar holds settings or common actions
-    (st.mode === "fn" ? fn_bar() : common_bar()).forEach(([label, sub, act, on, kind], i) => {
+  const bar = active_bar();
+  if (bar) { // no suggestions in the menu: the bar holds settings, common actions, or tools
+    bar.forEach(([label, sub, act, on, kind], i) => {
       const el = $("0" + i);
       set_label(el, label, sub);
       el.disabled = !!label && !act;
@@ -1242,6 +1527,7 @@ function cursor_moved() {
 }
 
 function draw() {
+  record_history();
   draw_buttons();
   draw_text();
 }
@@ -1310,8 +1596,13 @@ document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return; // leave Ctrl+C and the like alone
   if (st.mode === "common" && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
     e.preventDefault();
-    const pages = Math.max(1, Math.ceil(phrases[st.lang].length / PHRASE_PER));
+    const pages = Math.max(1, Math.ceil(filtered_phrases().length / PHRASE_PER));
     st.phrase_page = Math.max(0, Math.min(pages - 1, st.phrase_page + (e.code === "ArrowUp" ? -1 : 1)));
+    return draw();
+  }
+  if (st.mode === "tools" && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.code)) {
+    e.preventDefault();
+    move_cursor({ ArrowLeft: "left", ArrowRight: "right", Home: "home", End: "end" }[e.code]);
     return draw();
   }
   // Space takes a suggestion only once the arrows have picked one, so a
