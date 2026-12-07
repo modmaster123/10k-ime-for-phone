@@ -1,9 +1,9 @@
 import {
   en_layouts, zh_layouts, zh_groups, zh_vowels, zh_vowel_by_code, zh_vowel_fallback, zh_tones,
   zh_quote_cycles, ZH_NO_INITIAL, ZH_WILD, zh_wild, EN_NO_CAPITAL_AFTER, EN_TITLES, SYM, DEFAULT_PHRASES,
-} from "./maps.js?v=4";
-import { en_rank, zh_rank, zh_span, zh_commit } from "./ranker.js?v=4";
-import { clear_filter_cache, zh_has_prefix } from "./read_data.js?v=4";
+} from "./maps.js?v=6";
+import { en_rank, zh_rank, zh_span, zh_commit } from "./ranker.js?v=6";
+import { clear_filter_cache, zh_has_prefix } from "./read_data.js?v=6";
 
 const SLOTS = 5; // candidate buttons "00".."04"
 const ALL_SLOTS = 15; // expanded list: candidates on all 3 rows
@@ -29,6 +29,7 @@ const st = {
   phrase_page: 0, // current page index in "common" mode
   phrase_op: "none", // "none" | "del" | "edit"
   phrase_query: "", // search keyword in "common" mode
+  tools_page: 0, // current page index in "tools" mode
 };
 try {
   const saved_lang = localStorage.getItem("ime_lang");
@@ -835,36 +836,72 @@ function share_text() {
   } else copy_fallback(text);
 }
 
-function tools_bar() {
-  const full = st.text + st.after, has_q = !!full.trim();
-  return [
-    ["復原", "undo", undo_stack.length ? undo_edit : null, false, "action"],
-    ["重做", "redo", redo_stack.length ? redo_edit : null, false, "action"],
-    ["搜尋", "Google", has_q ? google_search : null, false, "action"],
-    ["翻譯", "translate", has_q ? google_translate : null, false, "action"],
-    ["下載", ".txt", full ? download_txt : null, false, "action"],
-  ];
+const TOOLS_PER = 12;
+
+function exit_tools() {
+  st.tools_page = 0;
+  st.mode = "main";
+  refresh_cands();
 }
 
-function tools_layout() {
-  const full = st.text + st.after, empty = !full;
+function insert_newline_stay() {
+  clear_selection_text();
+  insert_raw("\n");
+}
+
+function count_chars() {
+  const full = st.text + st.after;
+  if (!full) return;
+  const n = chars(full.replace(/\s/g, "")).length;
+  flash_status(st.lang === "en" ? `${n} chars` : `${n} 字`);
+}
+
+function tools_items() {
+  const full = st.text + st.after, empty = !full, has_q = !!full.trim();
   const no_left = empty || (!st.all_selected && !st.text.length);
   const no_right = empty || (!st.all_selected && !st.after.length);
   return [
-    [
-      K(SYM.exit, "exit"),
-      { ...K("全選", "select_all", null, empty), sub: "select", on: st.all_selected },
-      { ...K("複製", "copy_stay", null, empty), sub: "copy" },
-      { ...K("剪下", "cut", null, empty), sub: "cut" },
-      { ...K("貼上", "paste", null), sub: "paste" },
-    ],
-    [
-      { ...K("最前", "cursor", "home", no_left), sub: "start" },
-      { ...K("◀", "cursor", "left", no_left), sub: "左移" },
-      { ...K("▶", "cursor", "right", no_right), sub: "右移" },
-      { ...K("最後", "cursor", "end", no_right), sub: "end" },
-      { ...K("分享", "share", null, empty), sub: "share" },
-    ],
+    { label: "復原", sub: "undo", run: undo_edit, off: !undo_stack.length },
+    { label: "重做", sub: "redo", run: redo_edit, off: !redo_stack.length },
+    { label: "換行", sub: "↵", run: insert_newline_stay },
+    { label: "分享", sub: "share", run: share_text, off: empty },
+    { label: "全選", sub: "select", run: select_all, off: empty, on: st.all_selected },
+    { label: "複製", sub: "copy", run: copy_stay, off: empty },
+    { label: "剪下", sub: "cut", run: cut_text, off: empty, kind: "edit" },
+    { label: "貼上", sub: "paste", run: paste_text },
+    { label: "最前", sub: "start", run: () => move_cursor("home"), off: no_left },
+    { label: "◀", sub: "左移", run: () => move_cursor("left"), off: no_left },
+    { label: "▶", sub: "右移", run: () => move_cursor("right"), off: no_right },
+    { label: "最後", sub: "end", run: () => move_cursor("end"), off: no_right },
+    { label: "搜尋", sub: "Google", run: google_search, off: !has_q },
+    { label: "翻譯", sub: "translate", run: google_translate, off: !has_q },
+    { label: "下載", sub: ".txt", run: download_txt, off: empty },
+    { label: "字數", sub: "count", run: count_chars, off: empty },
+  ];
+}
+
+function tools_bar() {
+  const items = tools_items(), start = st.tools_page * TOOLS_PER;
+  const slot = (c) => {
+    const it = items[start + c];
+    return it ? [it.label, it.sub, it.off ? null : it.run, !!it.on, it.kind ?? "action"] : ["", "", null];
+  };
+  return [slot(0), slot(1), slot(2), slot(3), [SYM.exit, "", exit_tools, false, "fn"]];
+}
+
+function tools_layout() {
+  const items = tools_items();
+  const pages = Math.max(1, Math.ceil(items.length / TOOLS_PER));
+  const start = st.tools_page * TOOLS_PER;
+  const slot = (k) => {
+    const it = items[start + k];
+    if (!it) return K("", "empty");
+    const act = it.kind === "edit" ? "tool_edit" : "tool";
+    return { ...K(it.label, act, start + k, !!it.off), sub: it.sub, on: !!it.on };
+  };
+  return [
+    [slot(4), slot(5), slot(6), slot(7), K("▲", "tools_page", -1, st.tools_page === 0)],
+    [slot(8), slot(9), slot(10), slot(11), { ...K("▼", "tools_page", 1, st.tools_page >= pages - 1), sub: `${st.tools_page + 1}/${pages}` }],
   ];
 }
 
@@ -1128,6 +1165,7 @@ function on_key(id, key) {
       break;
     case "mode":
       st.mode = key.val;
+      if (key.val === "tools") st.tools_page = 0;
       break;
     case "newline":
       clear_selection_text();
@@ -1174,23 +1212,12 @@ function on_key(id, key) {
       st.phrase_page += key.val;
       break;
     // ---- tools menu
-    case "select_all":
-      select_all();
+    case "tool":
+    case "tool_edit":
+      tools_items()[key.val]?.run();
       break;
-    case "copy_stay":
-      copy_stay();
-      break;
-    case "cut":
-      cut_text();
-      break;
-    case "paste":
-      paste_text();
-      break;
-    case "cursor":
-      move_cursor(key.val);
-      break;
-    case "share":
-      share_text();
+    case "tools_page":
+      st.tools_page += key.val;
       break;
     case "empty":
       break;
@@ -1236,7 +1263,7 @@ const KIND = {
   bs: "edit", newline: "edit", clear: "edit",
   lang: "action", caps: "action", copy: "action", tts: "action", none: "none",
   phrase: "cand", phrase_del: "edit", phrase_edit: "tone", phrase_page: "menu", empty: "empty",
-  select_all: "action", copy_stay: "action", cut: "edit", paste: "action", cursor: "action", share: "action",
+  tool: "action", tool_edit: "edit", tools_page: "menu",
 };
 
 // Label sizes. All keys share one size (and the candidates another), so "T"
@@ -1598,6 +1625,12 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     const pages = Math.max(1, Math.ceil(filtered_phrases().length / PHRASE_PER));
     st.phrase_page = Math.max(0, Math.min(pages - 1, st.phrase_page + (e.code === "ArrowUp" ? -1 : 1)));
+    return draw();
+  }
+  if (st.mode === "tools" && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
+    e.preventDefault();
+    const pages = Math.max(1, Math.ceil(tools_items().length / TOOLS_PER));
+    st.tools_page = Math.max(0, Math.min(pages - 1, st.tools_page + (e.code === "ArrowUp" ? -1 : 1)));
     return draw();
   }
   if (st.mode === "tools" && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.code)) {

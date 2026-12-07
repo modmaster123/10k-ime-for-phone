@@ -83,7 +83,7 @@ export const SYM = {
 };
 const EXIT = K(SYM.exit, "exit"), SPACE = K(SYM.space, "space"), BS = K(SYM.bs, "bs");
 const NEWLINE = K(SYM.newline, "newline"), LANG = K(SYM.lang, "lang"), CLEAR = K(SYM.clear, "clear");
-const NUMBER_MODE = K(SYM.number, "mode", "number"), TOOLS_MODE = K(SYM.copy, "mode", "tools"), TTS = K(SYM.tts, "tts");
+const NUMBER_MODE = K(SYM.number, "mode", "number"), TOOLS_MODE = K("常用功能", "mode", "tools"), TTS = K(SYM.tts, "tts");
 
 const NUMBER = [
   [EXIT, SPACE, K("+ -", "raw", ["+", "-"]), K(". :", "raw", [".", ":"]), BS],

@@ -10,7 +10,7 @@ import {
   en_code, en_lookup, en_next, en_next_keys, en_next_sum, en_uni, en_uni_total,
   en_order, en_ctx_total, en_ctx_next, en_ctx_next_keys,
   build_zh_index, zh_exact_words, zh_code_is, zh_code_starts, zh_lookup, zh_next, zh_next_keys, zh_next_sum, zh_right_codes, zh_count, zh_uni_total,
-} from "./read_data.js?v=4";
+} from "./read_data.js?v=6";
 
 const N_LONGER = 5; // longer words shown (raised from 3, which tune_en_rank.py found best for English)
 // Chinese keys collide far more than English, so when the keys so far match no
