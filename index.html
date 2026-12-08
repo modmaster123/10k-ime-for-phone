@@ -3,7 +3,7 @@
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <link rel="stylesheet" href="stylesheets/style.css?v=6" />
+        <link rel="stylesheet" href="stylesheets/style.css?v=9" />
         <title>10k-ime</title>
     </head>
     <body>
@@ -41,6 +41,7 @@
             <div class="phrase-modal" id="phrase-modal" hidden>
                 <div class="phrase-dialog" role="dialog" aria-modal="true">
                     <textarea id="phrase-input" rows="3" placeholder="輸入或貼上常用句…"></textarea>
+                    <textarea id="phrase-replace" rows="2" placeholder="取代為（留空＝刪除）…" hidden></textarea>
                     <div class="phrase-actions">
                         <button type="button" class="modal-btn" data-kind="action" id="phrase-cancel">取消</button>
                         <button type="button" class="modal-btn" data-kind="menu" id="phrase-more">儲存並繼續＋</button>
@@ -48,10 +49,11 @@
                     </div>
                 </div>
             </div>
+            <input type="file" id="phrase-file" accept=".json,application/json" hidden />
         </div>
-        <script type="module" src="runner/maps.js?v=6"></script>
-        <script type="module" src="runner/read_data.js?v=6"></script>
-        <script type="module" src="runner/ranker.js?v=6"></script>
-        <script type="module" src="runner/main.js?v=6"></script>
+        <script type="module" src="runner/maps.js?v=9"></script>
+        <script type="module" src="runner/read_data.js?v=9"></script>
+        <script type="module" src="runner/ranker.js?v=9"></script>
+        <script type="module" src="runner/main.js?v=9"></script>
     </body>
 </html>

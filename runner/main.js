@@ -1,9 +1,9 @@
 import {
   en_layouts, zh_layouts, zh_groups, zh_vowels, zh_vowel_by_code, zh_vowel_fallback, zh_tones,
   zh_quote_cycles, ZH_NO_INITIAL, ZH_WILD, zh_wild, EN_NO_CAPITAL_AFTER, EN_TITLES, SYM, DEFAULT_PHRASES,
-} from "./maps.js?v=6";
-import { en_rank, zh_rank, zh_span, zh_commit } from "./ranker.js?v=6";
-import { clear_filter_cache, zh_has_prefix } from "./read_data.js?v=6";
+} from "./maps.js?v=9";
+import { en_rank, zh_rank, zh_span, zh_commit } from "./ranker.js?v=9";
+import { clear_filter_cache, zh_has_prefix } from "./read_data.js?v=9";
 
 const SLOTS = 5; // candidate buttons "00".."04"
 const ALL_SLOTS = 15; // expanded list: candidates on all 3 rows
@@ -768,6 +768,45 @@ function paste_text() {
   } else open_modal("paste");
 }
 
+function visual_lines(full) {
+  let avail = Infinity;
+  if (is_textarea && measure && box.clientWidth > 0) {
+    const cs = getComputedStyle(box);
+    const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    if (cs.font && box.clientWidth - pad > 20) {
+      measure.font = cs.font;
+      avail = box.clientWidth - pad;
+    }
+  }
+  const lines = [];
+  let u16 = 0;
+  for (const para of full.split("\n")) {
+    const pcs = chars(para);
+    if (!pcs.length) {
+      lines.push({ start: u16, u16s: [u16], xs: [0] });
+    } else {
+      let line_start = u16, u16s = [u16], xs = [0], w = 0;
+      for (const ch of pcs) {
+        const cw = Number.isFinite(avail) ? measure.measureText(ch).width : 1;
+        if (w + cw > avail && u16s.length > 1) {
+          lines.push({ start: line_start, u16s, xs });
+          line_start = u16;
+          u16s = [u16];
+          xs = [0];
+          w = 0;
+        }
+        u16 += ch.length;
+        w += cw;
+        u16s.push(u16);
+        xs.push(w);
+      }
+      lines.push({ start: line_start, u16s, xs });
+    }
+    u16 += 1;
+  }
+  return lines;
+}
+
 function move_cursor(dir) {
   const full = st.text + st.after;
   if (!full) return;
@@ -784,6 +823,43 @@ function move_cursor(dir) {
     else {
       const cs = chars(st.after);
       if (cs.length) { st.text += cs.shift(); st.after = cs.join(""); }
+    }
+  } else if (dir === "up" || dir === "down") {
+    if (st.all_selected) {
+      if (dir === "up") { st.text = ""; st.after = full; }
+      else { st.text = full; st.after = ""; }
+    } else {
+      const lines = visual_lines(full), pos = st.text.length;
+      let li = 0;
+      for (let i = 0; i < lines.length; i++) if (pos >= lines[i].start) li = i;
+      let ci = lines[li].u16s.findIndex((u) => u >= pos);
+      if (ci === -1) ci = lines[li].u16s.length - 1;
+      const cur_x = lines[li].xs[ci];
+      let new_pos;
+      if (dir === "up") {
+        if (li === 0) new_pos = 0;
+        else {
+          const t = lines[li - 1];
+          const max_i = t.u16s.at(-1) === lines[li].start ? Math.max(0, t.u16s.length - 2) : t.u16s.length - 1;
+          let best = 0;
+          for (let i = 1; i <= max_i; i++)
+            if (Math.abs(t.xs[i] - cur_x) < Math.abs(t.xs[best] - cur_x)) best = i;
+          new_pos = t.u16s[best];
+        }
+      } else {
+        if (li >= lines.length - 1) new_pos = full.length;
+        else {
+          const t = lines[li + 1];
+          const next_line = lines[li + 2];
+          const max_i = next_line && t.u16s.at(-1) === next_line.start ? Math.max(0, t.u16s.length - 2) : t.u16s.length - 1;
+          let best = 0;
+          for (let i = 1; i <= max_i; i++)
+            if (Math.abs(t.xs[i] - cur_x) < Math.abs(t.xs[best] - cur_x)) best = i;
+          new_pos = t.u16s[best];
+        }
+      }
+      st.text = full.slice(0, new_pos);
+      st.after = full.slice(new_pos);
     }
   }
   st.all_selected = false;
@@ -856,8 +932,280 @@ function count_chars() {
   flash_status(st.lang === "en" ? `${n} chars` : `${n} 字`);
 }
 
+function delete_line() {
+  if (clear_selection_text()) {
+    flash_status(st.lang === "en" ? "Line deleted" : "已刪整行");
+    return;
+  }
+  const full = st.text + st.after;
+  if (!full) return;
+  const line_start = st.text.lastIndexOf("\n") + 1;
+  const next_nl = st.after.indexOf("\n");
+  if (next_nl !== -1) {
+    st.after = full.slice(st.text.length + next_nl + 1);
+    st.text = full.slice(0, line_start);
+  } else if (line_start > 0) {
+    st.text = full.slice(0, line_start - 1);
+    st.after = "";
+  } else {
+    st.text = "";
+    st.after = "";
+  }
+  clear_filter_cache();
+  flash_status(st.lang === "en" ? "Line deleted" : "已刪整行");
+}
+
+function clean_whitespace() {
+  const full = st.text + st.after;
+  if (!full) return;
+  const cleaned = full
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((l) => l.replace(/[ \t\u3000]{2,}/g, " ").replace(/^[ \t\u3000]+|[ \t\u3000]+$/g, ""))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  st.text = cleaned;
+  st.after = "";
+  st.all_selected = false;
+  clear_filter_cache();
+  flash_status(cleaned === full ? (st.lang === "en" ? "Already clean" : "無多餘空白") : (st.lang === "en" ? "Cleaned" : "已整理空白"));
+}
+
+const DRAFT_KEY = "ime_draft_v1";
+function get_draft() {
+  try { return localStorage.getItem(DRAFT_KEY) ?? ""; } catch { return ""; }
+}
+function save_draft() {
+  const full = st.text + st.after;
+  if (!full) return;
+  save(DRAFT_KEY, full);
+  globalThis.navigator?.storage?.persist?.().catch?.(() => {});
+  flash_status(st.lang === "en" ? "Draft saved" : "已存草稿");
+}
+function load_draft() {
+  const draft = get_draft();
+  if (!draft) return;
+  st.text = draft;
+  st.after = "";
+  st.all_selected = false;
+  clear_filter_cache();
+  flash_status(st.lang === "en" ? "Draft loaded" : "已讀草稿");
+}
+
+function export_phrases() {
+  const d = new Date(), pad = (n) => String(n).padStart(2, "0");
+  const name = `10k-ime-phrases-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`;
+  const json = JSON.stringify({ version: 1, zh: phrases.zh, en: phrases.en }, null, 2);
+  const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click?.();
+  setTimeout(() => URL.revokeObjectURL?.(url), 1000);
+  flash_status(st.lang === "en" ? "Exported" : "已匯出");
+}
+
+function apply_imported_phrases(raw_json) {
+  let data;
+  try { data = JSON.parse(raw_json); } catch {
+    flash_status(st.lang === "en" ? "Invalid file" : "檔案格式錯誤");
+    return false;
+  }
+  let added = 0;
+  const merge_lang = (lang, arr) => {
+    if (!Array.isArray(arr)) return;
+    const clean = [...new Set(arr.filter((s) => typeof s === "string" && s.trim()).map((s) => s.trim()))];
+    const cur = phrases[lang], defs = DEFAULT_PHRASES[lang];
+    const fresh = clean.filter((s) => !cur.includes(s));
+    added += fresh.length;
+    phrases[lang] = [
+      ...fresh.filter((s) => !defs.includes(s)),
+      ...cur,
+      ...fresh.filter((s) => defs.includes(s)),
+    ];
+  };
+  if (Array.isArray(data)) merge_lang(st.lang, data);
+  else if (data && typeof data === "object" && (Array.isArray(data.zh) || Array.isArray(data.en))) {
+    merge_lang("zh", data.zh);
+    merge_lang("en", data.en);
+  } else {
+    flash_status(st.lang === "en" ? "Invalid file" : "檔案格式錯誤");
+    return false;
+  }
+  save_phrases();
+  st.phrase_page = 0;
+  flash_status(added ? (st.lang === "en" ? `Imported ${added}` : `已匯入 ${added} 句`) : (st.lang === "en" ? "Up to date" : "無新句子"));
+  draw();
+  return true;
+}
+
+const phrase_file = $("phrase-file");
+phrase_file?.addEventListener("change", () => {
+  const file = phrase_file.files?.[0];
+  if (!file) return;
+  file.text().then(apply_imported_phrases, () => flash_status(st.lang === "en" ? "Read failed" : "讀取失敗"));
+});
+
+function import_phrases() {
+  if (!phrase_file) return;
+  phrase_file.value = "";
+  phrase_file.click();
+}
+
+function insert_date() {
+  clear_selection_text();
+  const d = new Date(), pad = (n) => String(n).padStart(2, "0");
+  insert_raw(`${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`);
+  flash_status(st.lang === "en" ? "Date added" : "已插入日期");
+}
+
+function insert_time() {
+  clear_selection_text();
+  const d = new Date(), pad = (n) => String(n).padStart(2, "0");
+  if (/\d{4}\/\d{2}\/\d{2}$/.test(st.text)) st.text += " ";
+  insert_raw(`${pad(d.getHours())}:${pad(d.getMinutes())}`);
+  flash_status(st.lang === "en" ? "Time added" : "已插入時間");
+}
+
+function replace_all_text(find_str, rep_str) {
+  if (!find_str) return false;
+  const full = st.text + st.after;
+  const parts = full.split(find_str), count = parts.length - 1;
+  if (!count) {
+    flash_status(st.lang === "en" ? "Not found" : "找不到內容");
+    return false;
+  }
+  st.text = parts.join(rep_str);
+  st.after = "";
+  st.all_selected = false;
+  clear_filter_cache();
+  flash_status(st.lang === "en" ? `Replaced ${count}` : `已取代 ${count} 處`);
+  return true;
+}
+
+function cycle_text_case() {
+  const full = st.text + st.after;
+  if (!/[A-Za-z]/.test(full)) return;
+  const p = st.text.length;
+  let res, msg;
+  if (full === full.toUpperCase()) {
+    res = full.toLowerCase();
+    msg = st.lang === "en" ? "lowercase" : "全小寫";
+  } else if (full === full.toLowerCase()) {
+    const titled = full.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+    if (titled !== full.toUpperCase()) {
+      res = titled;
+      msg = st.lang === "en" ? "Title Case" : "首字大寫";
+    } else {
+      res = full.toUpperCase();
+      msg = st.lang === "en" ? "UPPERCASE" : "全大寫";
+    }
+  } else {
+    res = full.toUpperCase();
+    msg = st.lang === "en" ? "UPPERCASE" : "全大寫";
+  }
+  st.text = res.slice(0, p);
+  st.after = res.slice(p);
+  clear_filter_cache();
+  flash_status(msg);
+}
+
+function toggle_numbered_list() {
+  const full = st.text + st.after;
+  if (!full) return;
+  const lines = full.split("\n"), non_empty = lines.filter((l) => l.trim());
+  if (!non_empty.length) return;
+  const all_num = non_empty.every((l) => /^\d+\.\s+/.test(l));
+  let n = 1;
+  st.text = lines.map((l) => {
+    if (!l.trim()) return l;
+    if (all_num) return l.replace(/^\d+\.\s+/, "");
+    return `${n++}. ${l.replace(/^(?:[•\-*]|\d+\.)\s+/, "")}`;
+  }).join("\n");
+  st.after = "";
+  st.all_selected = false;
+  clear_filter_cache();
+  flash_status(all_num ? (st.lang === "en" ? "Unnumbered" : "已取消編號") : (st.lang === "en" ? "Numbered" : "已加編號"));
+}
+
+function toggle_bullet_list() {
+  const full = st.text + st.after;
+  if (!full) return;
+  const lines = full.split("\n"), non_empty = lines.filter((l) => l.trim());
+  if (!non_empty.length) return;
+  const all_bul = non_empty.every((l) => /^•\s+/.test(l));
+  st.text = lines.map((l) => {
+    if (!l.trim()) return l;
+    if (all_bul) return l.replace(/^•\s+/, "");
+    return `• ${l.replace(/^(?:[•\-*]|\d+\.)\s+/, "")}`;
+  }).join("\n");
+  st.after = "";
+  st.all_selected = false;
+  clear_filter_cache();
+  flash_status(all_bul ? (st.lang === "en" ? "Unbulleted" : "已取消項目") : (st.lang === "en" ? "Bulleted" : "已加項目"));
+}
+
+function duplicate_line() {
+  const full = st.text + st.after;
+  if (!full) return;
+  const line_start = st.text.lastIndexOf("\n") + 1;
+  const next_nl = st.after.indexOf("\n");
+  const line_end = next_nl === -1 ? full.length : st.text.length + next_nl;
+  const cur_line = full.slice(line_start, line_end);
+  const col = st.text.length - line_start;
+  const updated = full.slice(0, line_end) + "\n" + cur_line + full.slice(line_end);
+  const new_pos = line_end + 1 + col;
+  st.text = updated.slice(0, new_pos);
+  st.after = updated.slice(new_pos);
+  st.all_selected = false;
+  clear_filter_cache();
+  flash_status(st.lang === "en" ? "Line duplicated" : "已複製本行");
+}
+
+function dedupe_lines() {
+  const full = st.text + st.after;
+  if (!full) return;
+  const seen = new Set();
+  let removed = 0;
+  const out = [];
+  for (const l of full.split("\n")) {
+    if (!l.trim()) { out.push(l); continue; }
+    if (seen.has(l)) removed++;
+    else { seen.add(l); out.push(l); }
+  }
+  st.text = out.join("\n");
+  st.after = "";
+  st.all_selected = false;
+  clear_filter_cache();
+  flash_status(removed ? (st.lang === "en" ? `Removed ${removed}` : `已去重 ${removed} 行`) : (st.lang === "en" ? "No duplicates" : "無重複行"));
+}
+
+function share_line() {
+  const q = (st.text + st.after).trim();
+  if (q) globalThis.open?.("https://line.me/R/share?text=" + encodeURIComponent(q), "_blank", "noopener,noreferrer");
+}
+
+function search_maps() {
+  const q = (st.text + st.after).trim();
+  if (q) globalThis.open?.("https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q), "_blank", "noopener,noreferrer");
+}
+
+function search_youtube() {
+  const q = (st.text + st.after).trim();
+  if (q) globalThis.open?.("https://www.youtube.com/results?search_query=" + encodeURIComponent(q), "_blank", "noopener,noreferrer");
+}
+
+function send_email() {
+  const full = st.text + st.after, q = full.trim();
+  if (!q) return;
+  const subj = chars(q.split("\n")[0]).slice(0, 40).join("");
+  globalThis.open?.(`mailto:?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(full)}`, "_self");
+}
+
 function tools_items() {
-  const full = st.text + st.after, empty = !full, has_q = !!full.trim();
+  const full = st.text + st.after, empty = !full, has_q = !!full.trim(), has_alpha = /[A-Za-z]/.test(full);
   const no_left = empty || (!st.all_selected && !st.text.length);
   const no_right = empty || (!st.all_selected && !st.after.length);
   return [
@@ -873,10 +1221,30 @@ function tools_items() {
     { label: "◀", sub: "左移", run: () => move_cursor("left"), off: no_left },
     { label: "▶", sub: "右移", run: () => move_cursor("right"), off: no_right },
     { label: "最後", sub: "end", run: () => move_cursor("end"), off: no_right },
+    { label: "↑", sub: "上移", run: () => move_cursor("up"), off: no_left },
+    { label: "↓", sub: "下移", run: () => move_cursor("down"), off: no_right },
+    { label: "刪整行", sub: "line", run: delete_line, off: empty, kind: "edit" },
+    { label: "整空白", sub: "trim", run: clean_whitespace, off: empty },
+    { label: "存草稿", sub: "save", run: save_draft, off: empty },
+    { label: "讀草稿", sub: "load", run: load_draft, off: !get_draft() },
+    { label: "匯出句", sub: "export", run: export_phrases, off: !phrases.zh.length && !phrases.en.length },
+    { label: "匯入句", sub: "import", run: import_phrases },
     { label: "搜尋", sub: "Google", run: google_search, off: !has_q },
     { label: "翻譯", sub: "translate", run: google_translate, off: !has_q },
     { label: "下載", sub: ".txt", run: download_txt, off: empty },
     { label: "字數", sub: "count", run: count_chars, off: empty },
+    { label: "日期", sub: "date", run: insert_date },
+    { label: "時間", sub: "time", run: insert_time },
+    { label: "取代", sub: "replace", run: () => open_modal("replace"), off: empty },
+    { label: "大小寫", sub: "Aa", run: cycle_text_case, off: !has_alpha },
+    { label: "編號", sub: "1. 2.", run: toggle_numbered_list, off: !has_q },
+    { label: "項目", sub: "•", run: toggle_bullet_list, off: !has_q },
+    { label: "複本行", sub: "dup", run: duplicate_line, off: empty },
+    { label: "去重行", sub: "uniq", run: dedupe_lines, off: !has_q },
+    { label: "LINE", sub: "傳送", run: share_line, off: !has_q },
+    { label: "地圖", sub: "Maps", run: search_maps, off: !has_q },
+    { label: "影音", sub: "YouTube", run: search_youtube, off: !has_q },
+    { label: "寄信", sub: "Email", run: send_email, off: !has_q },
   ];
 }
 
@@ -935,6 +1303,7 @@ function update_phrase(idx, raw) {
 
 const phrase_modal = $("phrase-modal");
 const phrase_input = $("phrase-input");
+const phrase_replace = $("phrase-replace");
 const phrase_cancel = $("phrase-cancel");
 const phrase_more = $("phrase-more");
 const phrase_save = $("phrase-save");
@@ -944,6 +1313,8 @@ function open_modal(mode, idx = -1) {
   if (!phrase_modal || !phrase_input) return false;
   modal_mode = mode;
   edit_idx = idx;
+  if (phrase_replace) phrase_replace.hidden = mode !== "replace";
+  phrase_input.rows = mode === "replace" ? 2 : 3;
   if (mode === "add") {
     phrase_input.placeholder = st.lang === "en" ? "Type or paste a phrase…" : "輸入或貼上常用句…";
     phrase_input.value = "";
@@ -964,6 +1335,15 @@ function open_modal(mode, idx = -1) {
     phrase_input.value = "";
     if (phrase_more) phrase_more.hidden = true;
     if (phrase_save) phrase_save.textContent = st.lang === "en" ? "Paste" : "貼上";
+  } else if (mode === "replace") {
+    phrase_input.placeholder = st.lang === "en" ? "Find text…" : "尋找文字…";
+    phrase_input.value = "";
+    if (phrase_replace) {
+      phrase_replace.placeholder = st.lang === "en" ? "Replace with (empty = delete)…" : "取代為（留空＝刪除）…";
+      phrase_replace.value = "";
+    }
+    if (phrase_more) phrase_more.hidden = true;
+    if (phrase_save) phrase_save.textContent = st.lang === "en" ? "Replace All" : "全部取代";
   }
   if (phrase_cancel) phrase_cancel.textContent = st.lang === "en" ? "Cancel" : "取消";
   phrase_modal.hidden = false;
@@ -1005,6 +1385,8 @@ phrase_save?.addEventListener("click", () => {
     clear_selection_text();
     insert_raw(phrase_input.value);
     flash_status(st.lang === "en" ? "Pasted" : "已貼上");
+  } else if (modal_mode === "replace") {
+    replace_all_text(phrase_input.value, phrase_replace?.value ?? "");
   }
   close_phrase_modal();
 });
@@ -1020,8 +1402,27 @@ phrase_modal?.addEventListener("click", (e) => {
 
 function add_phrase() {
   const trimmed = (st.text + st.after).trim();
-  if (trimmed && !phrases[st.lang].includes(trimmed)) store_phrase(trimmed);
+  if (trimmed) store_phrase(trimmed);
   else open_modal("add");
+}
+
+function search_phrases() {
+  if (st.phrase_query) {
+    st.phrase_query = "";
+    st.phrase_page = 0;
+    st.all_selected = false;
+    return;
+  }
+  const full = st.text + st.after, trimmed = full.trim();
+  if (trimmed) {
+    st.phrase_query = trimmed;
+    st.phrase_page = 0;
+    st.text = full;
+    st.after = "";
+    st.all_selected = true;
+    const n = filtered_phrases().length;
+    flash_status(n ? (st.lang === "en" ? `${n} matched` : `找到 ${n} 句`) : (st.lang === "en" ? "No match" : "無符合"));
+  } else open_modal("search");
 }
 
 function can_reset_phrases() {
@@ -1037,24 +1438,24 @@ function reset_phrases() {
 }
 
 function common_bar() {
-  const full = st.text + st.after, trimmed = full.trim(), list = phrases[st.lang];
+  const full = st.text + st.after, has_buf = !!full.trim();
   const shown_list = filtered_phrases();
-  const unsaved_buf = !!trimmed && !list.includes(trimmed);
   const del_on = st.phrase_op === "del", edit_on = st.phrase_op === "edit";
+  const buf_sub = st.lang === "en" ? "buffer" : "輸入框";
   const q_sub = st.phrase_query
     ? (chars(st.phrase_query).length > 5 ? chars(st.phrase_query).slice(0, 4).join("") + "…" : st.phrase_query)
-    : "search";
+    : has_buf ? buf_sub : "search";
   return [
     del_on
       ? ["↺預設", "reset", can_reset_phrases() ? reset_phrases : null, false, "action"]
-      : ["新增", unsaved_buf ? "save" : "new", () => { st.phrase_op = "none"; add_phrase(); }, false, "action"],
+      : ["新增", has_buf ? buf_sub : "new", () => { st.phrase_op = "none"; add_phrase(); }, false, "action"],
     del_on
       ? ["完成", "done", () => (st.phrase_op = "none"), true, "edit"]
       : ["刪除", "delete", shown_list.length ? () => (st.phrase_op = "del") : null, false, "action"],
     edit_on
       ? ["完成", "done", () => (st.phrase_op = "none"), true, "tone"]
       : ["修改", "edit", shown_list.length ? () => (st.phrase_op = "edit") : null, false, "action"],
-    ["查詢", q_sub, () => { st.phrase_op = "none"; open_modal("search"); }, !!st.phrase_query, "action"],
+    [st.phrase_query ? "全部" : "查詢", q_sub, () => { st.phrase_op = "none"; search_phrases(); }, !!st.phrase_query, "action"],
     [SYM.exit, "", exit_common, false, "fn"],
   ];
 }

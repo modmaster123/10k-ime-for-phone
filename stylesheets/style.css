@@ -383,6 +383,10 @@ body {
     outline: none;
 }
 
+.phrase-dialog textarea[hidden] {
+    display: none;
+}
+
 .phrase-dialog textarea:focus {
     border-color: var(--accent);
 }
